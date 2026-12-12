@@ -1,0 +1,257 @@
+---
+title: "Does College Pay Off?"
+subtitle: "Earnings vs. Debt by School Type, Degree Level, and Field of Study"
+author: "Brian Zhao"
+institute: "STAT 440 Final Portfolio, Fall 2026"
+date: "December 12, 2026"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    smaller: true
+    width: 1280
+    height: 720
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(knitr)
+
+institutions <- read_csv("../dashboard/data/institutions_cleaned.csv", show_col_types = FALSE)
+programs <- read_csv("../dashboard/data/programs_cleaned.csv",
+                     col_types = cols(CIPCODE = col_character()))
+
+theme_set(theme_minimal(base_size = 16))
+
+# ---- numbers used in the text ----
+n_inst   <- nrow(institutions)
+n_prog   <- nrow(programs)
+n_states <- n_distinct(institutions$STABBR)
+r_all    <- round(cor(institutions$GRAD_DEBT_MDN, institutions$MD_EARN_WNE_P10), 2)
+n_9500   <- sum(institutions$GRAD_DEBT_MDN == 9500, na.rm = TRUE)
+
+three_levels <- c("Certificate", "Associate's", "Bachelor's")
+
+ratio_tbl <- institutions |>
+  filter(degree_awarded %in% three_levels) |>
+  mutate(degree_awarded = factor(degree_awarded, levels = three_levels)) |>
+  group_by(degree_awarded, school_type) |>
+  summarize(median_ratio = median(debt_vs_earning), n = n(), .groups = "drop")
+
+get_ratio <- function(deg, type) {
+  round(ratio_tbl$median_ratio[ratio_tbl$degree_awarded == deg & ratio_tbl$school_type == type], 2)
+}
+
+fields <- programs |>
+  filter(CREDDESC == "Bachelor's Degree") |>
+  group_by(CIPDESC) |>
+  summarize(median_earn = median(EARN_MDN_1YR), n_schools = n(), .groups = "drop") |>
+  filter(n_schools >= 30)
+
+n_fields    <- nrow(fields)
+top_field   <- slice_max(fields, median_earn, n = 1, with_ties = FALSE)
+low_field   <- slice_min(fields, median_earn, n = 1, with_ties = FALSE)
+money <- function(x) paste0("$", formatC(round(x), format = "d", big.mark = ","))
+```
+
+## Narrative: why this topic matters
+
+- College is one of the biggest financial decisions many people make
+- Most students pay for it at least partly with loans, so the choice comes with a bill
+- Families compare schools by cost and prestige, but **what matters is what the degree earns relative to what it costs**
+- The U.S. Department of Education publishes earnings and debt for nearly every college, so this question can be answered with real data
+
+## Narrative: the story and the questions
+
+**The story:** raw numbers say one thing, but looking at school type and degree level changes the picture.
+
+Questions I answer:
+
+1. How are earnings and debt related across U.S. colleges?
+2. Which school types deliver the best earnings *for the debt students take on*?
+3. Does the answer change by degree level?
+4. Which bachelor's fields have the highest and lowest earnings right after graduation?
+
+## Data description: source
+
+- **U.S. Department of Education, College Scorecard**
+- Two files used: the **Institution** file and the **Field of Study** file (most recent cohorts)
+- Data files released **May 19, 2025**
+- Public data, license **CC-BY** (listed on data.gov)
+- Source: collegescorecard.ed.gov/data
+
+## Data description: variables
+
+::: {.smaller}
+| Variable | What it measures |
+|---|---|
+| Median earnings, 10 years | Median earnings of students working and not enrolled, 10 years after entry (institution) |
+| Median debt | Median debt of students who completed (institution) |
+| School type | Public, private nonprofit, private for-profit |
+| Predominant degree | Certificate, associate's, bachelor's, graduate only, not classified |
+| Location | State, city, latitude and longitude |
+| Field of study | Program (CIP code and description) and credential level |
+| Program earnings, 1 year | Median earnings 1 year after completing a program |
+:::
+
+## Data description: size
+
+- **Institution file:** 6,429 institutions, 3,306 columns
+- **Field-of-study file:** 229,188 program rows, 174 columns
+- After cleaning:
+  - **`r format(n_inst, big.mark = ",")` institutions** with both earnings and debt, in `r n_states` states and territories
+  - **`r format(n_prog, big.mark = ",")` program records** with earnings
+
+## Data description: limitations
+
+- **Suppression:** small programs are hidden for privacy, so results describe larger programs
+- **Descriptive, not causal:** the data cannot show that a school or field *causes* higher earnings
+- **Two earnings windows:** institution earnings are ~10 years after entry; program earnings are ~1 year after completion, so they are shown separately
+- **Different groups:** debt is for completers; earnings include everyone working and not enrolled
+- **Rounded debt values:** `r n_9500` schools report exactly $9,500
+
+## ETL: extract
+
+- Read both CSV files with `read_csv()`
+- Treated `PS`, `PrivacySuppressed`, `NULL`, and `NA` as missing (listed in the Scorecard's `data.yaml`)
+- Read only the ~20 columns needed with `col_select`
+- Kept `CIPCODE` as text so leading zeros survive (`"0101"`, not `101`)
+
+## ETL: transform
+
+- Recoded school type and predominant degree from numeric codes to labels
+- **Engineered a debt-to-earnings ratio:** median debt ÷ median earnings
+- Kept institutions with both earnings and debt
+- Removed program rows with suppressed earnings and cleaned field names
+- Joined school name, state, and coordinates onto programs with `left_join()` on `UNITID`
+
+## ETL: load
+
+- One script, `etl_clean.R`, runs top to bottom and writes two small files:
+  - `institutions_cleaned.csv`
+  - `programs_cleaned.csv`
+- The dashboard and these slides read the cleaned files, not the raw files
+- Relative paths only, so the whole project can be cloned and rerun
+
+## ETL: visualizations
+
+- **Scatterplot:** earnings vs. debt, colored by school type
+- **Boxplots:** debt-to-earnings ratio by degree level and school type
+- **Bar chart:** highest- and lowest-earning bachelor's fields
+- **Interactive dashboard** with map, tables, filters, and search: 
+  https://n3q03t-brian-zhao.shinyapps.io/dashboard/ 
+
+## Higher debt goes with higher earnings, overall
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.6
+#| fig-align: center
+ggplot(institutions, aes(x = GRAD_DEBT_MDN, y = MD_EARN_WNE_P10, color = school_type)) +
+  geom_point(alpha = 0.3) +
+  scale_x_continuous(labels = scales::dollar) +
+  scale_y_continuous(labels = scales::dollar) +
+  labs(x = "Median debt of completers", y = "Median earnings, 10 years after entry",
+       color = "School type")
+```
+
+Correlation: **`r r_all`** across `r format(n_inst, big.mark = ",")` schools. Descriptive only.
+
+## But for-profit schools cluster at low debt *and* low earnings
+
+- Nonprofits reach the highest earnings; for-profits cluster at the bottom left
+- Low debt alone does not mean a good payoff
+- A scatterplot cannot show the ratio of debt to earnings
+- Next: look at the ratio directly
+
+## Debt-to-earnings ratio, by degree level and school type
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.6
+#| fig-align: center
+institutions |>
+  filter(degree_awarded %in% three_levels) |>
+  mutate(degree_awarded = factor(degree_awarded, levels = three_levels)) |>
+  ggplot(aes(x = degree_awarded, y = debt_vs_earning, fill = school_type)) +
+  geom_boxplot() +
+  labs(x = "Predominant degree", y = "Debt : earnings ratio", fill = "School type")
+```
+
+A ratio of 0.5 means debt is about half of one year's earnings. Lower is better.
+
+## Public schools have the lowest ratio at every level
+
+```{r}
+ratio_tbl |>
+  select(-n) |>
+  pivot_wider(names_from = school_type, values_from = median_ratio) |>
+  mutate(across(where(is.numeric), ~ round(.x, 2))) |>
+  rename(`Predominant degree` = degree_awarded) |>
+  kable(align = "lrrr", caption = "Median debt-to-earnings ratio")
+```
+
+- Bachelor's: public **`r get_ratio("Bachelor's", "Public")`** vs. for-profit **`r get_ratio("Bachelor's", "Private For-Profit")`**
+- For-profit is highest at every level shown (group sizes range from `r min(ratio_tbl$n)` to `r max(ratio_tbl$n)` schools)
+
+## Which fields earn the most one year after graduation?
+
+```{r}
+#| fig-width: 11
+#| fig-height: 4.9
+#| fig-align: center
+top8 <- fields |> slice_max(median_earn, n = 8, with_ties = FALSE) |> mutate(group = "Highest")
+low8 <- fields |> slice_min(median_earn, n = 8, with_ties = FALSE) |> mutate(group = "Lowest")
+bind_rows(top8, low8) |>
+  mutate(label = str_trunc(CIPDESC, 40)) |>
+  ggplot(aes(x = reorder(label, median_earn), y = median_earn, fill = group)) +
+  geom_col() +
+  coord_flip() +
+  scale_y_continuous(labels = scales::dollar) +
+  labs(x = NULL, y = "Median earnings, 1 year after completion", fill = NULL)
+```
+
+Bachelor's fields offered at 30+ schools (`r n_fields` fields). Top: **`r top_field$CIPDESC`** (`r money(top_field$median_earn)`).
+
+## How to read these findings
+
+- Earnings are measured **1 year** after completion here and **10 years** after entry for schools, so the two views are not directly comparable
+- Fields at the bottom are not "bad choices": early earnings do not capture later growth or non-financial value
+- Small programs are suppressed, so these results describe larger programs
+- Everything shown is **descriptive**, not causal
+
+## Conclusions: implications
+
+- Debt only means something relative to earnings: the ratio tells a different story than debt alone
+- School type and degree level both shape the payoff: public schools had the lowest median ratio at each level
+- Field matters early on: engineering fields led on first-year earnings, arts fields trailed
+- Students at for-profit schools tend to carry more debt relative to earnings
+
+## Conclusions: recommendations
+
+- **For students and families:** compare a program's earnings to its debt, not the school's sticker price or debt alone
+- **Look at the program, not just the school:** earnings vary a lot by field within a school
+- **For advisors and planners:** use ratio-style measures alongside cost when comparing options
+- Use the dashboard to filter by state, school type, and degree level before deciding
+
+## Conclusions: future work
+
+- Add a time trend using earlier cohorts to see whether the ratio is changing
+- Model the ratio with controls (degree level, share of Pell students, state) to see how much of the gap is explained by who attends
+- Compare fields within school type instead of pooling all schools
+- Align earnings windows so schools and programs can be compared directly
+
+## Thank you
+
+- **Interactive dashboard:**  https://n3q03t-brian-zhao.shinyapps.io/dashboard/ 
+- **Code:**  https://github.com/bz-code-it/College-Scorecard-Portfolio
+
+**Data citation:** U.S. Department of Education. *College Scorecard: Most Recent Cohorts, Institution and Field of Study* (data files released September 1, 2026). https://collegescorecard.ed.gov/data/ (CC-BY; listed at catalog.data.gov/dataset/college-scorecard). Accessed December 10, 2026.

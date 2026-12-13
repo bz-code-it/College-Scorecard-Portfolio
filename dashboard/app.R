@@ -228,7 +228,7 @@ server <- function(input, output, session) {
   output$inst_map <- renderLeaflet({
     d <- map_data()
     leaflet(d) |>
-      addProviderTiles("CartoDB.Positron") |>
+      addProviderTiles(providers$Esri.WorldStreetMap) |>
       addCircleMarkers(
         lng = ~LONGITUDE, lat = ~LATITUDE, radius = 4, stroke = FALSE,
         fillOpacity = 0.75, color = ~pal(MD_EARN_WNE_P10),
